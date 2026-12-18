@@ -8,11 +8,23 @@ st.set_page_config(page_title='Nematode Primer Scout',page_icon='🧬',layout='w
 st.title('🧬 Nematode 18S & 28S Primer Scout')
 st.caption('Extract candidate PCR primers from published research papers, inspect evidence, and export reviewed results.')
 st.info('Candidates are not experimentally validated primers. Check sequences, orientation, names and targets against the original PDF.')
+with st.expander('How to use Primer Scout', expanded=False):
+    st.markdown(
+        "1. Upload one or more published research PDFs.\n"
+        "2. Click **Extract primers**.\n"
+        "3. Select a candidate ID and inspect its PDF page and source evidence.\n"
+        "4. Optionally select individual candidates or **Select all candidates** for Gemini analysis. "
+        "Give consent before sending published excerpts to Gemini.\n"
+        "5. Check the original PDF, correct the table, and mark each record Accepted, Rejected or Pending.\n"
+        "6. Download all review records as CSV or accepted primers as Excel."
+    )
 files=st.file_uploader('Upload published research PDFs',type=['pdf'],accept_multiple_files=True)
 if not files: st.stop()
 sig=tuple((f.name,hashlib.sha256(f.getvalue()).hexdigest()) for f in files)
 if st.session_state.get('signature') != sig:
     st.session_state.pop('rows',None); st.session_state.pop('ai',None); st.session_state.pop('review_editor',None)
+    for widget_key in ('gemini_select_all', 'gemini_candidate_ids', 'gemini_consent'):
+        st.session_state.pop(widget_key, None)
     st.session_state.signature=sig
 if st.button('Extract primers',type='primary'):
     rows=[]; warnings=[]
@@ -22,6 +34,8 @@ if st.button('Extract primers',type='primary'):
         except Exception: warnings.append(f'{f.name}: unable to read PDF. Check that it is valid and unlocked.')
     st.session_state.rows=rows; st.session_state.warnings=warnings
     st.session_state.pop('ai',None); st.session_state.pop('review_editor',None)
+    for widget_key in ('gemini_select_all', 'gemini_candidate_ids', 'gemini_consent'):
+        st.session_state.pop(widget_key, None)
 if 'rows' not in st.session_state: st.stop()
 for w in st.session_state.warnings: st.warning(w)
 if not st.session_state.rows:
@@ -37,8 +51,24 @@ st.write(f"{row['File']} — PDF page {row['PDF page']}")
 st.text(row.Evidence)
 st.subheader('Optional Gemini evidence review')
 st.caption('Only selected candidate sequences and their source excerpts are sent to Gemini. Use published, non-confidential material only.')
-selected=st.multiselect('Candidate IDs to analyze',df.ID.tolist(),default=[choice])
-consent=st.checkbox('I agree to send these published excerpts to Gemini.')
+candidate_ids = df.ID.tolist()
+if 'gemini_candidate_ids' not in st.session_state:
+    st.session_state.gemini_candidate_ids = [choice]
+if 'gemini_select_all' not in st.session_state:
+    st.session_state.gemini_select_all = len(st.session_state.gemini_candidate_ids) == len(candidate_ids)
+
+def toggle_all_candidates():
+    st.session_state.gemini_candidate_ids = candidate_ids.copy() if st.session_state.gemini_select_all else []
+
+def sync_select_all():
+    st.session_state.gemini_select_all = set(st.session_state.gemini_candidate_ids) == set(candidate_ids)
+
+st.checkbox('Select all candidates', key='gemini_select_all', on_change=toggle_all_candidates)
+selected = st.multiselect('Candidate IDs to analyze', candidate_ids, key='gemini_candidate_ids', on_change=sync_select_all)
+st.caption(f'{len(selected)} of {len(candidate_ids)} candidates selected.')
+if len(selected) > 10:
+    st.caption('Gemini analyzes candidates in batches of up to 10; large selections may take longer or use more API quota.')
+consent=st.checkbox('I agree to send these published excerpts to Gemini.', key='gemini_consent')
 if st.button('Analyze selected candidates',disabled=not selected or not consent):
     key=os.getenv('GEMINI_API_KEY')
     try: key=st.secrets.get('GEMINI_API_KEY',key)
